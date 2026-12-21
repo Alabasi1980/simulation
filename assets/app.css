@@ -229,6 +229,7 @@ img { max-width: 100%; }
 .chip-click { background: var(--accent-tint); color: var(--accent-ink); }
 .chip-type { background: var(--accent-2-tint); color: var(--accent-2-ink); }
 .chip-warn { background: var(--warning-surface); color: var(--warning-ink); }
+.chip-role { background: var(--bg-subtle); color: var(--text-2); }
 .chip-success { background: var(--success-surface); color: var(--success-ink); }
 .chip-info { background: var(--info-surface); color: var(--info-ink); }
 .chip-danger { background: var(--danger-surface); color: var(--danger-ink); }

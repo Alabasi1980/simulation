@@ -19,7 +19,8 @@ const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth(
 function parseArgs(argv) {
   const o = { _: [] };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i].startsWith('--')) o[argv[i].slice(2)] = argv[++i]; else o._.push(argv[i]);
+    if (argv[i] === '--no-review') o.noReview = true;
+    else if (argv[i].startsWith('--')) o[argv[i].slice(2)] = argv[++i]; else o._.push(argv[i]);
   }
   return o;
 }
@@ -77,7 +78,7 @@ async function openBrowser(opts) {
     viewport: size ? { width: +size[1], height: +size[2] } : null,
     args: ['--start-maximized'],
     locale: 'ar',
-  }, opts.launch || {});
+  }, process.env.SAFEER_BROWSER ? { executablePath: process.env.SAFEER_BROWSER } : {}, opts.launch || {});
   const profile = opts.profile || path.join(__dirname, '.profile');
   if (base.executablePath) return pw.chromium.launchPersistentContext(profile, base);
   const tried = [];
@@ -220,6 +221,7 @@ async function main() {
   fs.writeFileSync(review, reviewHtml(sc));
   console.log('حُفظت ' + steps.length + ' خطوة في build/manifest/' + id + '.json');
   spawnSync(process.execPath, [path.join(ROOT, 'build', 'build_scenarios.js')], { stdio: 'inherit' });
+  if (args.noReview) { await ctx.close().catch(() => {}); return; }
   if (!complete) { console.log('راجع اللقطات: ' + review); return; }
   const page = ctx.pages()[0] || await ctx.newPage();
   await page.goto('file:///' + review.replace(/\\/g, '/').replace(/^\//, '')).catch(() => {});

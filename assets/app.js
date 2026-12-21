@@ -66,6 +66,7 @@
       value: a.value || '',
       accept: a.accept,
       options: a.options,
+      hint: a.hint,
       hotspot: a.hotspot,
       selector: a.selector || '',
       image: a.image || step.image,
@@ -343,7 +344,7 @@
       '<div class="card-actions">' +
         '<button class="btn btn-primary" type="button" data-start="auto" data-scenario="' + esc(sc.id) + '">ابدأ العرض ' + icon('play', 14) + '</button>' +
         '<button class="btn btn-secondary" type="button" data-start="train" data-scenario="' + esc(sc.id) + '">ابدأ التدريب</button>' +
-        '<a class="btn btn-link spacer" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">افتح في سفير ' + icon('external', 14) + '</a>' +
+        (sc.baseUrl ? '<a class="btn btn-link spacer" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">افتح في سفير ' + icon('external', 14) + '</a>' : '') +
       '</div>' +
       '</article>';
   }
@@ -464,7 +465,7 @@
         '<button type="button" role="tab" aria-selected="' + (app.mode === 'auto') + '" data-mode="auto" title="عرض تلقائي">' + icon('play', 14) + '<span class="mode-label">عرض تلقائي</span></button>' +
         '<button type="button" role="tab" aria-selected="' + (app.mode === 'train') + '" data-mode="train" title="تدريب">' + icon('target', 14) + '<span class="mode-label">تدريب</span></button>' +
       '</div>' +
-      '<a class="btn btn-on-deep btn-sm" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">' + icon('external', 16) + '<span class="btn-label">افتح في سفير</span></a>' +
+      (sc.baseUrl ? '<a class="btn btn-on-deep btn-sm" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">' + icon('external', 16) + '<span class="btn-label">افتح في سفير</span></a>' : '') +
       '</header>';
   }
 
@@ -1012,7 +1013,8 @@
       '<div class="panel-chips">' +
         '<span class="chip chip-stage">' + esc(step.stage) + '</span>' +
         actionChip(step) +
-        '<button class="btn btn-link panel-open" type="button" data-open-step>' + icon('external', 12) + 'افتح في سفير</button>' +
+        (step.role ? '<span class="chip chip-role">' + icon('users', 12) + esc(step.role) + '</span>' : '') +
+        (app.scenario.baseUrl ? '<button class="btn btn-link panel-open" type="button" data-open-step>' + icon('external', 12) + 'افتح في سفير</button>' : '') +
       '</div>' +
       needed +
       '<div class="panel-section"><div class="label">لماذا هذه الخطوة؟</div><div class="text">' + esc(step.why || '—') + '</div></div>' +
@@ -1648,6 +1650,7 @@
     var msg = isInput(step)
       ? step.accept === 'any' ? 'هذا الحقل إلزامي — اكتب قيمة.' : 'القيمة غير مطابقة — المطلوب: «' + step.value + '».'
       : 'ليست النقطة الصحيحة — ابحث عن ' + describeTarget(step) + '.';
+    if (step.hint) msg += ' تلميح: ' + step.hint;
     toast('warn', msg);
     announce(msg);
     updateControls();
@@ -1819,7 +1822,7 @@
           (isAuto
             ? '<button class="btn btn-link" type="button" id="completeLibrary">العودة إلى المكتبة</button>'
             : '<button class="btn btn-link" type="button" id="completeAuto">شاهد العرض التلقائي</button>') +
-          '<a class="btn btn-link" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">افتح في سفير ' + icon('external', 12) + '</a>' +
+          (sc.baseUrl ? '<a class="btn btn-link" href="' + esc(sc.baseUrl + '/ar') + '" target="_blank" rel="noopener noreferrer">افتح في سفير ' + icon('external', 12) + '</a>' : '') +
         '</div>' +
       '</div>';
     overlay.hidden = false;
@@ -1940,4 +1943,14 @@
   /* 16) الإقلاع                                                        */
   /* ------------------------------------------------------------------ */
   renderLibrary();
+
+  /* رابط مباشر إلى خطوة: index.html#play=SC-HR-01&mode=train&step=3 (يستخدمه الاستوديو للمعاينة) */
+  var link = new URLSearchParams(location.hash.slice(1));
+  if (byId.has(link.get('play'))) {
+    var mode = link.get('mode') === 'train' ? 'train' : 'auto';
+    var at = clamp((parseInt(link.get('step'), 10) || 1) - 1, 0, byId.get(link.get('play')).steps.length - 1);
+    startScenario(link.get('play'), mode);
+    if (at > 0 && mode === 'train') { showTrainingStep(at); focusTrainingTarget(); }
+    else if (at > 0) goTo(at, { forcePlay: true });
+  }
 })();
