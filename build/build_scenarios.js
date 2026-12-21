@@ -34,7 +34,8 @@ function checkScenario(sc, file) {
   sc.steps.forEach((s, i) => {
     const at = 'الخطوة ' + (i + 1);
     if (s.n !== i + 1) err(at + ': الرقم n غير متسلسل (' + s.n + ')');
-    ['stage', 'screen', 'title', 'instruction', 'why', 'url', 'image'].forEach((k) => { if (!s[k]) err(at + ': حقل ناقص: ' + k); });
+    ['stage', 'screen', 'title', 'instruction', 'url', 'image'].forEach((k) => { if (!s[k]) err(at + ': حقل ناقص: ' + k); });
+    if (!s.why) warnings.push(file + ': ' + at + ': لم يُكتب «لماذا هذه الخطوة؟»');
     if (!FLAGS.includes(s.flag)) err(at + ': flag غير معروف: ' + s.flag);
     if (s.flag === 'needs-recapture') warnings.push(file + ': ' + at + ' تحتاج إعادة التقاط');
 

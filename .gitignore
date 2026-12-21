@@ -1,0 +1,4 @@
+node_modules/
+# جلسة الدخول إلى سفير — لا تُرفع أبدًا
+build/capture/.profile/
+build/review.html

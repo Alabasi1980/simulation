@@ -1,0 +1,6 @@
+{
+  "name": "safeer-capture",
+  "private": true,
+  "description": "مسجّل سيناريوهات سفير",
+  "dependencies": { "playwright-core": "^1.55.0" }
+}
