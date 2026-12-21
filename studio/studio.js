@@ -121,6 +121,14 @@ function travel(from, to) {
   const p = S[from].pop(); S.sc = JSON.parse(p.sc); S.si = p.si; S.ai = p.ai; lastKey = '';
   touched(); render();
 }
+/* تحديثات الخلفية (حفظ، فحص) تنتظر رفع الفأرة، كي لا يُستبدل العنصر أثناء النقر أو السحب */
+let held = false, dragging = false; const waiting = new Set();
+function calm(fn) { if (held || dragging) waiting.add(fn); else fn(); }
+function settle() { setTimeout(() => { if (held || dragging) return; const l = Array.from(waiting); waiting.clear(); if (S.sc) l.forEach((f) => f()); }, 0); }
+addEventListener('pointerdown', () => { held = true; }, true);
+['pointerup', 'pointercancel'].forEach((t) => addEventListener(t, () => { held = false; settle(); }, true));
+addEventListener('dragstart', () => { dragging = true; }, true);
+addEventListener('dragend', () => { dragging = false; held = false; settle(); }, true);
 let saveT, checkT, checkN = 0;
 function touched() {
   S.dirty = true; clearTimeout(saveT); saveT = setTimeout(() => save().catch(() => {}), 1100);
@@ -128,7 +136,7 @@ function touched() {
 }
 async function check() {
   const n = ++checkN;
-  try { const r = await api('POST', 'check', S.sc); if (n === checkN) { S.issues = r; renderTop(); renderFilm(); renderProblems(); } } catch (e) { /* يظهر في حالة الحفظ */ }
+  try { const r = await api('POST', 'check', S.sc); if (n === checkN) { S.issues = r; calm(renderTop); calm(renderFilm); calm(renderProblems); } } catch (e) { /* يظهر في حالة الحفظ */ }
 }
 async function save(force) {
   clearTimeout(saveT);
@@ -137,7 +145,7 @@ async function save(force) {
   const id = S.sc.id;
   S.dirty = false;
   S.saving = api('PUT', 'scenarios/' + id, { scenario: S.sc, rev: S.rev });
-  renderTop();
+  calm(renderTop);
   try {
     const r = await S.saving;
     if (!S.sc || S.sc.id !== id) return;
@@ -149,7 +157,7 @@ async function save(force) {
     if (e.conflict) conflict();
     else { S.offline = e.message; saveT = setTimeout(() => save().catch(() => {}), 4000); }
     throw e;
-  } finally { S.saving = null; renderTop(); renderScenarioExtras(); }
+  } finally { S.saving = null; calm(renderTop); calm(renderScenarioExtras); }
 }
 let conflictOpen = false;
 function conflict() {
@@ -310,7 +318,7 @@ function bindFilm() {
   f.addEventListener('dragover', (e) => { if (!drag) return; e.preventDefault(); clear(); const h = hit(e); if (!h) return; if (drag.a == null) f.children[h.s].classList.add('drop-before'); else if (h.a != null) h.el.classList.add('drop-before'); else f.children[h.s].classList.add('drop-in'); });
   f.addEventListener('dragend', () => { drag = null; clear(); $$('.dragging', f).forEach((x) => x.classList.remove('dragging')); });
   f.addEventListener('drop', (e) => {
-    if (!drag) return; e.preventDefault(); const h = hit(e), d = drag; drag = null; clear();
+    if (!drag) return; e.preventDefault(); dragging = held = false; const h = hit(e), d = drag; drag = null; clear();
     if (d.a == null) { const to = h ? h.s : S.sc.steps.length; if (to === d.s) return renderFilm(); change((sc) => { const [x] = sc.steps.splice(d.s, 1); const at = to > d.s ? to - 1 : to; sc.steps.splice(at, 0, x); S.si = at; S.ai = 0; }); return; }
     if (!h || (h.s === d.s && h.a === d.a)) return renderFilm();
     change((sc) => {
