@@ -16,22 +16,43 @@
     app.js              ← المحرّك (المكتبة · العرض التلقائي · التدريب)
     fonts/*.woff2       ← IBM Plex Sans Arabic (400/500/600/700)
   data/
-    scenarios.js        ← بيانات السيناريوهات (كائن ثابت يعمل من file://)
+    scenarios.js        ← ملف مُولَّد من build/manifest (لا يُعدَّل يدويًا)
   screens/SC-HR-01/     ← لقطات الشاشة (PNG) لكل خطوة
+  build/
+    manifest/*.json     ← مصدر السيناريوهات (عدّل هنا فقط)
+    build_scenarios.js  ← يفحص المصدر ويبني data/scenarios.js
 ```
 
 ## إضافة سيناريو جديد
 
-1. جهّز ملف manifest للسيناريو (نفس بنية `build/manifest/SC-HR-01.json`): بيانات عامة (`id`, `title`, `subsystem`, `roles`, `prerequisites`, `status`, `durationMin`, `baseUrl`, `capture`, `notes`) و`steps` مرتبة، ولكل خطوة:
-   `stage · screen · title · instruction · why · impact · action (click|type) · value · url · selector · hotspot {x,y,w,h} · image · flag (none|pending-dev)`.
-2. ضع لقطات الخطوات في `screens/<ID>/` (مثلًا `step-01.png …`) — مسار `image` يُكتب نسبةً إلى مجلد `90-simulation` (مثل `screens/SC-HR-02/step-01.png`).
-3. أضف كائن السيناريو إلى المصفوفة في `data/scenarios.js`:
+1. ضع لقطات الخطوات في `screens/<ID>/` بمقاس موحّد (مثل `step-01.png`).
+2. أنشئ `build/manifest/<ID>.json` على نمط `SC-HR-01.json`.
+3. شغّل من مجلد المشروع (يلزم Node.js فقط، بلا حزم):
 
-```js
-window.SAFEER_SCENARIOS.push({ /* نفس حقول الـmanifest */ });
+```text
+node build/build_scenarios.js
 ```
 
-أو أنشئ ملفًا جديدًا يحمّل بعد `scenarios.js` ويضيف إلى `window.SAFEER_SCENARIOS`، ثم أضف `<script src="...">` في `index.html` قبل `app.js`.
+يفحص الأمر الحقول الناقصة والصور المفقودة والمواضع خارج الصورة والقيم غير الموجودة في القوائم، ولا يبني الملف إن وجد خطأ. ولا يستطيع معرفة إن كان الموضع فوق الحقل الصحيح، فجرّب السيناريو في وضع التدريب بعد كل التقاط.
+
+### حقول الخطوة
+
+`n · stage · screen · title · instruction · why · impact · url · image · flag` مع قائمة `actions`، ولكل فعل:
+
+| الحقل | المعنى |
+|---|---|
+| `type` | `click` أو `type` أو `select` أو `date` |
+| `label` | اسم العنصر كما يظهر للمتدرّب |
+| `instruction` | المطلوب في هذا الفعل |
+| `hotspot` | `{x,y,w,h}` نسبًا مئوية من الصورة |
+| `value` | القيمة الصحيحة (لغير النقر)؛ التاريخ بصيغة يوم/شهر/سنة |
+| `accept` | اختياري: قائمة قيم إضافية مقبولة، أو `"any"` لقبول أي نص |
+| `options` | خيارات القائمة عند `select` |
+| `image` | اختياري: لقطة خاصة بالفعل |
+
+- `flag`: ‏`none` أو `pending-dev` أو `needs-recapture` (تعمل كالمعتاد مع تنبيه عند البناء).
+- `internalNotes`: ملاحظات للفريق على السيناريو أو الخطوة. لا تصل إلى `scenarios.js` ولا إلى المتدرّب.
+- الصيغة السابقة `safeer-sim/1` (فعل واحد للخطوة عبر `action` و`value` و`hotspot`) ما زالت تعمل.
 
 > المكتبة والتبويبات والعدّادات تُبنى تلقائيًا من المصفوفة، فلا حاجة لتعديل HTML أو CSS عند إضافة سيناريو.
 
@@ -41,4 +62,4 @@ window.SAFEER_SCENARIOS.push({ /* نفس حقول الـmanifest */ });
 - الخطوات ذات `flag: "pending-dev"` تُعرض بوسم «قيد التطوير» ولا تدخل في احتساب دقة التدريب.
 - «افتح في سفير» يفتح `baseUrl + url` في تبويب جديد؛ لا تُجرى أي طلبات شبكة داخل المشغّل نفسه.
 - لا يوجد وضع محرر ولا تصدير/استيراد (قرار المالك: محاكاة فقط).
-- التحقق من الصياغة: `node --check assets/app.js` و`node --check data/scenarios.js`.
+- التحقق: `node --check assets/app.js` و`node build/build_scenarios.js --check`.

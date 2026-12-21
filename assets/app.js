@@ -37,10 +37,63 @@
          .replace(/[۰-۹]/g, function (d) { return String(FA_DIGITS.indexOf(d)); })
          .replace(/[إأآٱ]/g, 'ا')
          .replace(/ة/g, 'ه')
+         .replace(/ى/g, 'ي')
+         .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
          .replace(/\s+/g, ' ')
          .trim()
          .toLowerCase();
     return s;
+  }
+
+  /* تاريخ مكتوب بأي ترتيب شائع (21/12/2026 أو 2026-12-21) ← yyyy-mm-dd، وإلا نص فارغ */
+  function normalizeDate(v) {
+    var p = normalize(v).split(/[\s\/.\-]+/).filter(Boolean);
+    if (p.length !== 3 || !p.every(function (x) { return /^\d+$/.test(x); })) return '';
+    if (p[0].length === 4) p.reverse();
+    if (p[2].length !== 4 || +p[0] < 1 || +p[0] > 31 || +p[1] < 1 || +p[1] > 12) return '';
+    return p[2] + '-' + p[1].padStart(2, '0') + '-' + p[0].padStart(2, '0');
+  }
+
+  /* الأفعال: خطوة safeer-sim/2 تحمل actions[]؛ وخطوة safeer-sim/1 تُعامل كفعل واحد */
+  function actionCount(step) {
+    return Array.isArray(step.actions) && step.actions.length ? step.actions.length : 1;
+  }
+  function actionView(step, k) {
+    if (!Array.isArray(step.actions) || !step.actions.length) return step;
+    var a = step.actions[k];
+    return Object.assign({}, step, {
+      action: a.type,
+      value: a.value || '',
+      accept: a.accept,
+      options: a.options,
+      hotspot: a.hotspot,
+      selector: a.selector || '',
+      image: a.image || step.image,
+      label: a.label,
+      actionText: a.instruction || a.label
+    });
+  }
+  function isInput(step) {
+    return step.action === 'type' || step.action === 'select' || step.action === 'date';
+  }
+  function valueMatches(step, val) {
+    var v = normalize(val);
+    if (!v) return false;
+    if (step.accept === 'any') return true;
+    var list = [step.value].concat(Array.isArray(step.accept) ? step.accept : []);
+    if (step.action === 'date') {
+      var d = normalizeDate(val);
+      return !!d && list.some(function (x) { return normalizeDate(x) === d; });
+    }
+    return list.some(function (x) { return normalize(x) === v; });
+  }
+  function actionChip(step) {
+    var m = {
+      type: ['chip-type', 'keyboard', 'كتابة'],
+      select: ['chip-type', 'listChecks', 'اختيار'],
+      date: ['chip-type', 'keyboard', 'تاريخ']
+    }[step.action] || ['chip-click', 'pointer', 'نقر'];
+    return '<span class="chip ' + m[0] + '">' + icon(m[1], 12) + m[2] + '</span>';
   }
 
   /* ------------------------------------------------------------------ */
@@ -98,8 +151,11 @@
     playing: false,
     paused: false,
     loopActive: false,
-    attempts: 0,
-    attemptsTotal: 0,
+    actionIndex: 0,
+    attempts: 0,        // محاولات الفعل الحالي
+    stepAttempts: 0,    // محاولات الخطوة كلها
+    stepAssisted: false,
+    hintOffered: false,
     results: new Map(),
     revealed: false,
     stepResolved: false,
@@ -126,16 +182,19 @@
   }
   function trainStats() {
     var countable = countableSteps();
-    var completed = 0, firstTry = 0;
+    var completed = 0, firstTry = 0, attempted = 0;
     countable.forEach(function (s) {
       var r = app.results.get(s.n);
+      var current = app.currentStep && app.currentStep.n === s.n;
+      if ((r && (r.done || r.passed)) || (current && (app.stepAttempts > 0 || app.stepAssisted))) attempted++;
       if (r && r.done) {
         completed++;
         if (r.firstTry) firstTry++;
       }
     });
-    var accuracy = countable.length ? Math.round((firstTry / countable.length) * 100) : 0;
-    return { total: countable.length, completed: completed, firstTry: firstTry, accuracy: accuracy };
+    // المقام = ما حاوله المتدرّب فعلًا؛ وعند الإكمال يساوي كل الخطوات القابلة للاحتساب
+    var accuracy = attempted ? Math.round((firstTry / attempted) * 100) : 0;
+    return { total: countable.length, attempted: attempted, completed: completed, firstTry: firstTry, accuracy: accuracy };
   }
   function elapsedSeconds() {
     var end = app.endedAt || Date.now();
@@ -152,12 +211,12 @@
 
     function arm() {
       if (!job || suspended || job.timer) return;
-      job.startedAt = performance.now();
-      job.timer = setTimeout(function () {
-        var done = job;
-        job = null;
-        done.resolve('done');
-      }, Math.max(0, job.remaining));
+      var own = job;   // كل مؤقت يُنهي انتظاره هو فقط
+      own.startedAt = performance.now();
+      own.timer = setTimeout(function () {
+        if (job === own) job = null;
+        own.resolve('done');
+      }, Math.max(0, own.remaining));
     }
 
     return {
@@ -355,8 +414,6 @@
     app.speed = 1;
     clock.setSpeed(1);
     app.results = new Map();
-    app.attempts = 0;
-    app.attemptsTotal = 0;
     app.revealed = false;
     app.stepResolved = false;
     app.sessionDone = false;
@@ -416,7 +473,7 @@
     var player = $('#player');
     if (!player || !sc) return;
     player.innerHTML = playerAppbar() +
-      '<div class="player-note">' + icon('warning', 14) + '<span>' + esc(sc.notes || '') + '</span></div>' +
+      (sc.notes ? '<div class="player-note">' + icon('warning', 14) + '<span>' + esc(sc.notes) + '</span></div>' : '') +
       '<div class="player-body">' +
         '<aside class="player-side">' +
           '<section class="timeline" aria-label="خطوات السيناريو">' +
@@ -530,6 +587,7 @@
     overlay.style.top = ((fh - dh) / 2) + 'px';
     overlay.style.width = dw + 'px';
     overlay.style.height = dh + 'px';
+    overlay.style.setProperty('--fill-size', Math.max(8, dh * 0.0125) + 'px');
   }
 
   function hotspotRect(step) {
@@ -601,6 +659,46 @@
     if (ov) ov.innerHTML = '';
   }
 
+  /* يزيل المؤشرات ويُبقي القيم التي أُدخلت في الحقول */
+  function clearActionFx() {
+    $$('#stageOverlay > :not(.filled)').forEach(function (el) { el.remove(); });
+  }
+
+  /* قيمة مُدخلة تبقى ظاهرة داخل حقلها حتى نهاية الخطوة */
+  function showFilled(step, text) {
+    var ov = $('#stageOverlay'), h = step.hotspot;
+    if (!ov || !h || !text) return;
+    var el = document.createElement('div');
+    el.className = 'filled';
+    el.dir = 'auto';
+    el.textContent = text;
+    // يُترك الطرف الأيسر مكشوفًا لسهم القائمة، والحواف لحدود الحقل
+    el.style.left = (h.x + h.w * 0.16) + '%';
+    el.style.top = (h.y + h.h * 0.12) + '%';
+    el.style.width = (h.w * 0.82) + '%';
+    el.style.height = (h.h * 0.76) + '%';
+    ov.insertBefore(el, ov.firstChild);
+  }
+
+  /* الانتقال إلى فعل داخل الخطوة الحالية */
+  function setAction(k) {
+    var base = steps()[app.index];
+    var prevImage = app.currentStep && app.currentStep.image;
+    app.actionIndex = k;
+    app.currentStep = actionView(base, k);
+    app.attempts = 0;
+    app.revealed = false;
+    app.stepResolved = false;
+    app.hintOffered = false;
+    clearActionFx();
+    if (app.currentStep.image !== prevImage) {
+      clearStageFx();
+      renderStageImage(app.currentStep);
+    }
+    renderPanel();
+    updateControls();
+  }
+
   function showHotspot(step, kind) {
     var ov = $('#stageOverlay');
     if (!ov || !step.hotspot) return null;
@@ -608,7 +706,7 @@
     if (old) old.remove();
     var h = step.hotspot;
     var hs = document.createElement('div');
-    hs.className = 'hotspot is-' + kind + (step.action === 'type' ? ' is-type-action' : '');
+    hs.className = 'hotspot is-' + kind + (isInput(step) ? ' is-type-action' : '');
     hs.style.left = h.x + '%';
     hs.style.top = h.y + '%';
     hs.style.width = h.w + '%';
@@ -637,9 +735,6 @@
     var old = ov.querySelector('.tooltip');
     if (old) old.remove();
     var pending = step.flag === 'pending-dev';
-    var action = step.action === 'type'
-      ? '<span class="chip chip-type">' + icon('keyboard', 12) + 'كتابة</span>'
-      : '<span class="chip chip-click">' + icon('pointer', 12) + 'نقر</span>';
     var tip = document.createElement('div');
     tip.className = 'tooltip' + (pending ? ' is-warning' : '');
     tip.id = 'stepTooltip';
@@ -647,12 +742,12 @@
     tip.innerHTML =
       '<div class="tt-chips">' +
         '<span class="chip chip-stage">' + esc(step.stage) + '</span>' +
-        action +
+        actionChip(step) +
         (pending ? '<span class="chip chip-warn">' + icon('warning', 12) + 'قيد التطوير</span>' : '') +
         (opts.revealed ? '<span class="chip chip-info">الإجابة</span>' : '') +
       '</div>' +
       '<div class="tt-title">' + esc(step.title) + '</div>' +
-      '<div class="tt-text">' + esc(step.instruction) + '</div>' +
+      '<div class="tt-text">' + esc(step.actionText || step.instruction) + '</div>' +
       '<div class="tt-arrow" aria-hidden="true"></div>';
     ov.appendChild(tip);
     var hs = ov.querySelector('.hotspot');
@@ -785,7 +880,11 @@
     box.className = 'type-overlay' + (opts.interactive ? ' is-interactive' : '');
     if (opts.interactive) {
       box.innerHTML =
-        '<input id="trainInput" type="text" dir="auto" autocomplete="off" spellcheck="false" placeholder="اكتب هنا…" aria-label="اكتب القيمة المطلوبة">' +
+        (step.action === 'select'
+          ? '<select id="trainInput" aria-label="اختر القيمة المطلوبة"><option value="">اختر…</option>' +
+              (step.options || []).map(function (o) { return '<option>' + esc(o) + '</option>'; }).join('') + '</select>'
+          : '<input id="trainInput" type="text" dir="auto" autocomplete="off" spellcheck="false" placeholder="' +
+              (step.action === 'date' ? 'يوم/شهر/سنة' : 'اكتب هنا…') + '" aria-label="اكتب القيمة المطلوبة">') +
         '<button type="button" class="type-confirm" id="typeConfirm" aria-label="تأكيد">' + icon('enter', 16) + '</button>';
     } else {
       box.innerHTML = '<span class="typed" id="typedText"></span><span class="caret" aria-hidden="true"></span>';
@@ -894,19 +993,25 @@
   function renderPanelInto(panel, step) {
     if (!panel) return;
     var pending = step.flag === 'pending-dev';
-    var actionChip = step.action === 'type'
-      ? '<span class="chip chip-type">' + icon('keyboard', 12) + 'كتابة</span>'
-      : '<span class="chip chip-click">' + icon('pointer', 12) + 'نقر</span>';
-    var needed = (app.mode === 'train' && !pending)
-      ? '<div class="needed"><div class="needed-label">المطلوب الآن</div><div class="needed-text">' + esc(step.instruction) + '</div></div>'
+    var base = steps()[app.index];
+    var many = actionCount(base) > 1;
+    var checklist = many
+      ? '<ol class="action-list">' + base.actions.map(function (a, k) {
+          var cls = k < app.actionIndex ? 'is-done' : k === app.actionIndex ? 'is-current' : '';
+          return '<li class="' + cls + '"' + (k === app.actionIndex ? ' aria-current="true"' : '') + '>' +
+            '<span class="al-num">' + (k < app.actionIndex ? icon('check', 12) : (k + 1)) + '</span>' + esc(a.label) + '</li>';
+        }).join('') + '</ol>'
       : '';
+    var needed = (app.mode === 'train' && !pending)
+      ? '<div class="needed"><div class="needed-label">المطلوب الآن</div><div class="needed-text">' + esc(step.actionText || step.instruction) + '</div>' + checklist + '</div>'
+      : checklist;
     panel.innerHTML =
       '<div class="panel-head">' + icon('bulb', 16) + '<span>لماذا هذه الخطوة؟ وأثرها</span>' +
         (pending ? '<span class="chip chip-warn">' + icon('warning', 12) + 'قيد التطوير</span>' : '') +
       '</div>' +
       '<div class="panel-chips">' +
         '<span class="chip chip-stage">' + esc(step.stage) + '</span>' +
-        actionChip +
+        actionChip(step) +
         '<button class="btn btn-link panel-open" type="button" data-open-step>' + icon('external', 12) + 'افتح في سفير</button>' +
       '</div>' +
       needed +
@@ -932,11 +1037,15 @@
     if (!app.scenario) return;
     i = clamp(i, 0, app.scenario.steps.length - 1);
     app.index = i;
-    var step = app.scenario.steps[i];
+    var step = actionView(app.scenario.steps[i], 0);
     app.currentStep = step;
+    app.actionIndex = 0;
     app.revealed = false;
     app.stepResolved = false;
     app.attempts = 0;
+    app.stepAttempts = 0;
+    app.stepAssisted = false;
+    app.hintOffered = false;
     clearStageFx();
     renderTimeline();
     renderPanel();
@@ -1113,7 +1222,7 @@
       }
       var stats = trainStats();
       var acc = $('#accVal');
-      if (acc) acc.textContent = (stats.completed === 0 && app.attemptsTotal === 0) ? '—' : stats.accuracy + '%';
+      if (acc) acc.textContent = stats.attempted === 0 ? '—' : stats.accuracy + '%';
       var chip = acc ? acc.closest('.stat-chip') : null;
       if (chip) chip.classList.toggle('is-perfect', stats.accuracy === 100 && stats.completed > 0);
       var comp = $('#compVal');
@@ -1121,7 +1230,7 @@
 
       var reveal = $('#revealBtn');
       if (reveal) {
-        var show = app.attempts >= 2 && !app.revealed && !app.stepResolved &&
+        var show = (app.attempts >= 2 || app.hintOffered) && !app.revealed && !app.stepResolved &&
           app.currentStep && app.currentStep.flag !== 'pending-dev';
         reveal.hidden = !show;
       }
@@ -1202,6 +1311,19 @@
       return;
     }
 
+    var total = actionCount(step);
+    for (var k = 0; k < total; k++) {
+      if (k > 0) {
+        setAction(k);
+        await stageLoaded();
+        if (id !== runId) return;
+      }
+      await playAction(app.currentStep, id, k === total - 1);
+      if (id !== runId) return;
+    }
+  }
+
+  async function playAction(step, id, isLast) {
     showCursor();
     await clock.wait(200);
     if (id !== runId) return;
@@ -1214,18 +1336,20 @@
     showHotspot(step, 'active');
     showTooltip(step);
 
-    if (step.action === 'click') {
+    if (!isInput(step)) {
       pressCursor();
       await clock.wait(90);
       if (id !== runId) return;
       rippleAtTarget('click');
       await clock.wait(600);
+      if (id !== runId) return;
     } else {
       await typeValue(step, id);
       if (id !== runId) return;
     }
 
-    await clock.wait(2200);
+    await clock.wait(isLast ? 2200 : 900);
+    if (id === runId && !isLast && isInput(step)) showFilled(step, step.value);
   }
 
   async function typeValue(step, id) {
@@ -1365,7 +1489,7 @@
     showTooltip(step);
     showCursor();
     placeCursorAtTarget(step);
-    if (step.action === 'type') {
+    if (isInput(step)) {
       var box = showTypeOverlay(step, { interactive: false });
       var typed = box ? box.querySelector('#typedText') : null;
       if (typed) typed.textContent = step.value;
@@ -1382,7 +1506,8 @@
     var step = app.currentStep;
     if (!step) return;
     if (step.flag === 'pending-dev' && !app.stepResolved) { skipPending(); return; }
-    if (app.stepResolved || app.revealed) { advanceTraining(); return; }
+    if (app.stepResolved) return;   // الانتقال جارٍ بالفعل
+    if (app.revealed) { completeTrainingStep({ assisted: true }); return; }
     app.results.set(step.n, { done: false, passed: true, firstTry: false, assisted: false });
     toast('info', 'تم تمرير الخطوة دون إكمال.');
     renderTimeline();
@@ -1408,7 +1533,7 @@
       updateControls();
       return;
     }
-    if (step.action === 'type') {
+    if (isInput(step)) {
       showTypeOverlay(step, { interactive: true });
     }
     updateControls();
@@ -1444,7 +1569,7 @@
     if (app.stepResolved) return;
 
     if (inside) {
-      if (step.action === 'type') {
+      if (isInput(step)) {
         var input = $('#trainInput');
         if (input) input.focus();
         return;
@@ -1461,7 +1586,7 @@
     if (!step) return;
     var target = e.target;
     if (target && target.closest && target.closest('.hotspot')) return;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
 
     if (app.mode === 'auto') {
       e.preventDefault();
@@ -1480,8 +1605,11 @@
       return;
     }
     if (!app.stepResolved) {
+      // Enter لا يحدد موضعًا: لا يُحتسب خطأً ولا يكشف الهدف، بل يتيح «أظهر الإجابة» لمستخدم لوحة المفاتيح
       e.preventDefault();
-      wrongAttempt({ hintOnly: true });
+      app.hintOffered = true;
+      toast('info', 'انقر العنصر المطلوب على الشاشة، أو استخدم «أظهر الإجابة».');
+      updateControls();
     }
   }
 
@@ -1500,7 +1628,7 @@
     var step = app.currentStep;
     if (!step || step.flag === 'pending-dev' || app.stepResolved) return;
     app.attempts++;
-    app.attemptsTotal++;
+    app.stepAttempts++;
 
     var overlay = $('#stageOverlay');
     if (overlay) {
@@ -1517,8 +1645,8 @@
       setTimeout(function () { mark.remove(); }, 900);
     }
 
-    var msg = step.action === 'type'
-      ? 'القيمة غير مطابقة — المطلوب: «' + step.value + '».'
+    var msg = isInput(step)
+      ? step.accept === 'any' ? 'هذا الحقل إلزامي — اكتب قيمة.' : 'القيمة غير مطابقة — المطلوب: «' + step.value + '».'
       : 'ليست النقطة الصحيحة — ابحث عن ' + describeTarget(step) + '.';
     toast('warn', msg);
     announce(msg);
@@ -1526,6 +1654,7 @@
   }
 
   function describeTarget(step) {
+    if (step.label) return '«' + step.label + '»';
     var sel = step.selector || '';
     var parts = sel.split('›').map(function (p) { return p.trim(); });
     var last = parts[parts.length - 1] || '';
@@ -1546,10 +1675,10 @@
     if (!input) return;
     var val = input.value;
     var box = input.closest('.type-overlay');
-    if (normalize(val) !== '' && normalize(val) === normalize(step.value)) {
+    if (valueMatches(step, val)) {
       if (box) box.classList.add('is-success');
       input.setAttribute('aria-invalid', 'false');
-      completeTrainingStep({ assisted: app.revealed });
+      completeTrainingStep({ assisted: app.revealed, value: val.trim() });
     } else {
       if (box) {
         box.classList.add('is-error');
@@ -1565,10 +1694,10 @@
     var step = app.currentStep;
     if (!step || step.flag === 'pending-dev' || app.revealed) return;
     app.revealed = true;
-    app.results.set(step.n, { done: true, assisted: true, firstTry: false });
+    app.stepAssisted = true;
     showHotspot(step, 'revealed');
     showTooltip(step, { revealed: true });
-    if (step.action === 'type') {
+    if (isInput(step)) {
       var input = $('#trainInput');
       if (input) input.value = step.value;
     }
@@ -1576,7 +1705,7 @@
     announce('ظهرت الإجابة.');
     renderTimeline();
     updateControls();
-    if (step.action === 'type') {
+    if (isInput(step)) {
       var field = $('#trainInput');
       if (field) field.focus({ preventScroll: true });
     }
@@ -1587,10 +1716,12 @@
     var step = app.currentStep;
     if (!step || app.stepResolved) return;
     app.stepResolved = true;
-    var prev = app.results.get(step.n);
-    var assisted = !!opts.assisted || !!(prev && prev.assisted);
-    var firstTry = !assisted && app.attempts === 0;
-    app.results.set(step.n, { done: true, assisted: assisted, firstTry: firstTry });
+    if (opts.assisted) app.stepAssisted = true;
+    var more = app.actionIndex < actionCount(steps()[app.index]) - 1;
+    if (!more) {
+      var assisted = app.stepAssisted;
+      app.results.set(step.n, { done: true, assisted: assisted, firstTry: !assisted && app.stepAttempts === 0 });
+    }
 
     var hs = showHotspot(step, 'success');
     if (hs) {
@@ -1599,7 +1730,7 @@
     }
     var r = hotspotRect(step);
     rippleAt(r.x + r.w / 2, r.y + r.h / 2, 'success');
-    toast('success', step.action === 'type' ? 'إجابة صحيحة — إلى الخطوة التالية.' : 'أحسنت — إلى الخطوة التالية.');
+    toast('success', (isInput(step) ? 'إجابة صحيحة' : 'أحسنت') + (more ? ' — تابع بقية الخطوة.' : ' — إلى الخطوة التالية.'));
     announce('إجابة صحيحة.');
     renderTimeline();
     updateControls();
@@ -1607,7 +1738,11 @@
     var done = step;
     setTimeout(function () {
       if (app.currentStep !== done) return;
-      advanceTraining();
+      if (!more) { advanceTraining(); return; }
+      setAction(app.actionIndex + 1);
+      if (isInput(done)) showFilled(done, opts.value || done.value);
+      if (isInput(app.currentStep)) showTypeOverlay(app.currentStep, { interactive: true });
+      focusTrainingTarget();
     }, 320);
   }
 
@@ -1750,7 +1885,7 @@
     }
     if (app.sessionDone) return;
     var tag = (e.target.tagName || '').toLowerCase();
-    var inField = tag === 'input' || tag === 'textarea';
+    var inField = tag === 'input' || tag === 'textarea' || tag === 'select';
     if (app.mode !== 'auto' || inField) return;
 
     var onControl = e.target.closest && e.target.closest('button, a, input, [role="button"]');

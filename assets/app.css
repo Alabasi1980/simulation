@@ -239,7 +239,7 @@ img { max-width: 100%; }
 .on-deep .chip-click, .tooltip .chip-click { background: var(--on-deep-surface); color: var(--on-deep-accent); }
 .on-deep .chip-type, .tooltip .chip-type { background: var(--on-deep-surface); color: var(--on-deep-accent-2); }
 .on-deep .chip-warn, .tooltip .chip-warn { background: #F2B65E26; color: var(--on-deep-warning); }
-.on-deep .chip-info, .tooltip .chip-info { background: var(--on-deep-surface); color: #DCE6F2; }
+.on-deep .chip-info, .tooltip .chip-info, .appbar .chip-info { background: var(--on-deep-surface); color: #DCE6F2; }
 
 /* ---------- 5) شريط التطبيق ---------- */
 .appbar {
@@ -638,6 +638,33 @@ button.tl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .needed-label { font: 600 12px/18px var(--font); color: var(--accent-2-ink); }
 .needed-text { margin-top: 2px; font-weight: 600; font-size: 14px; line-height: 22px; }
 
+.action-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+.action-list li { display: flex; align-items: center; gap: 6px; }
+.action-list .al-num {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  font-weight: 600;
+}
+.action-list .is-current { color: var(--text); font-weight: 600; }
+.action-list .is-current .al-num { background: var(--accent-2); color: #fff; }
+.action-list .is-done .al-num { background: var(--success-surface); color: var(--success); }
+
 .pending-block {
   padding: 8px 12px;
   background: var(--warning-surface);
@@ -904,6 +931,16 @@ button.tl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   color: var(--text);
   direction: auto;
 }
+.type-overlay select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font: 600 14px/1.4 var(--font);
+  color: var(--text);
+}
 .type-overlay input::placeholder { color: var(--text-3); font-weight: 400; }
 .type-overlay .type-confirm {
   flex: none;
@@ -931,6 +968,22 @@ button.tl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   0%, 100% { transform: translateX(0); }
   25% { transform: translateX(4px); }
   75% { transform: translateX(-4px); }
+}
+
+/* قيمة أُدخلت في حقل وتبقى ظاهرة حتى نهاية الخطوة */
+.filled {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-inline: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #fff;
+  color: var(--text);
+  font: 500 var(--fill-size, 11px)/1 var(--font);
+  pointer-events: none;
 }
 
 /* شريط التحكم */
